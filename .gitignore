@@ -1,0 +1,49 @@
+# Secretos y configuración local
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+credentials*.json
+service-account*.json
+secrets/
+.secrets/
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+.venv/
+venv/
+env/
+*.egg-info/
+build/
+
+# Artefactos del proyecto original (no forman parte de la API)
+node_modules/
+dist/
+.tmp/
+evidencias/
+respaldo-*/
+*.pbiviz
+*.pbix
+*.zip
+*.log
+
+# Capturas
+*.png
+*.jpg
+*.jpeg
+*.gif
+
+# Editor / SO
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
