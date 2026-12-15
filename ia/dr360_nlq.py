@@ -23,7 +23,7 @@ from sqlglot import exp
 from sqlglot.errors import OptimizeError, ParseError
 from sqlglot.optimizer.qualify import qualify
 
-VERSION = "1.0.0"
+VERSION = "2.0.0"
 MODELO_POR_DEFECTO = "gemini-3.6-flash"  # configurable; se registra el modelo efectivo de la respuesta
 MAX_FILAS = 200          # filas máximas devueltas por consulta
 MAX_FILAS_A_GEMINI = 50  # filas máximas enviadas a Gemini para narrar
@@ -37,29 +37,43 @@ TIMEOUT_GEMINI_MS = 60000  # tiempo máximo por llamada a Gemini
 #    personales), vistas vw_mart_* (la de inventario mezcla snapshots), etl_control.
 # ---------------------------------------------------------------------------
 ESQUEMA_PERMITIDO: dict[str, dict[str, str]] = {
-    "fact_ventas": {"venta_sk": "BIGINT", "venta_id": "VARCHAR", "producto_sk": "BIGINT",
-                    "cliente_sk": "BIGINT", "canal_sk": "BIGINT", "sucursal_sk": "BIGINT",
-                    "fecha_sk": "INT", "cantidad": "NUMERIC", "precio_unitario": "NUMERIC",
-                    "descuento": "NUMERIC", "total": "NUMERIC", "lote_id": "TEXT", "run_id": "TEXT"},
-    "fact_inventario": {"inventario_sk": "BIGINT", "stock_id": "VARCHAR", "producto_sk": "BIGINT",
-                        "bodega_sk": "BIGINT", "fecha_sk": "INT", "cantidad_disponible": "NUMERIC",
-                        "cantidad_reservada": "NUMERIC", "punto_reorden": "NUMERIC",
-                        "lote_id": "TEXT", "run_id": "TEXT"},
-    "fact_devoluciones": {"devolucion_sk": "BIGINT", "devolucion_id": "VARCHAR", "venta_sk": "BIGINT",
-                          "fecha_sk": "INT", "cantidad": "NUMERIC", "motivo": "TEXT",
-                          "lote_id": "TEXT", "run_id": "TEXT"},
+    # Grano: una fila por línea de boleta. total/venta_id/venta_sk son alias de compatibilidad
+    # (columnas generadas) de monto_venta/boleta_id-linea/venta_linea_sk.
+    "fact_ventas": {"venta_linea_sk": "BIGINT", "boleta_id": "VARCHAR", "linea": "INT",
+                    "producto_sk": "BIGINT", "cliente_sk": "BIGINT", "canal_sk": "BIGINT",
+                    "sucursal_sk": "BIGINT", "fecha_sk": "INT", "hora_sk": "INT", "campana_sk": "BIGINT",
+                    "cantidad": "NUMERIC", "precio_unitario": "NUMERIC", "descuento": "NUMERIC",
+                    "monto_bruto": "NUMERIC", "monto_venta": "NUMERIC", "run_id": "TEXT",
+                    "total": "NUMERIC", "venta_id": "VARCHAR", "venta_sk": "BIGINT"},
+    "fact_devoluciones": {"devolucion_sk": "BIGINT", "devolucion_id": "VARCHAR", "venta_linea_sk": "BIGINT",
+                          "producto_sk": "BIGINT", "cliente_sk": "BIGINT", "canal_sk": "BIGINT",
+                          "sucursal_sk": "BIGINT", "fecha_sk": "INT", "cantidad": "NUMERIC",
+                          "monto": "NUMERIC", "motivo": "TEXT", "run_id": "TEXT", "venta_sk": "BIGINT"},
+    "fact_inventario": {"inventario_sk": "BIGINT", "producto_sk": "BIGINT", "bodega_sk": "BIGINT",
+                        "fecha_sk": "INT", "stock_disponible": "NUMERIC", "stock_reservado": "NUMERIC",
+                        "punto_reorden": "NUMERIC", "bajo_reorden": "BOOLEAN", "sin_stock": "BOOLEAN",
+                        "run_id": "TEXT", "cantidad_disponible": "NUMERIC", "cantidad_reservada": "NUMERIC"},
+    "fact_campanas": {"campana_cobertura_sk": "BIGINT", "campana_sk": "BIGINT", "producto_sk": "BIGINT",
+                      "canal_sk": "BIGINT", "fecha_sk": "INT", "descuento_pct": "NUMERIC", "run_id": "TEXT"},
     "dim_fecha": {"fecha_sk": "INT", "fecha": "DATE", "anio": "INT", "mes": "INT", "dia": "INT",
-                  "trimestre": "INT"},
-    "dim_producto": {"producto_sk": "BIGINT", "producto_id": "VARCHAR", "nombre": "TEXT",
-                     "marca": "TEXT", "categoria_id": "VARCHAR", "proveedor_id": "VARCHAR",
-                     "precio_lista": "NUMERIC", "estado": "TEXT", "vigencia_desde": "TIMESTAMPTZ",
-                     "vigencia_hasta": "TIMESTAMPTZ", "es_actual": "BOOLEAN"},
-    "dim_canal": {"canal_sk": "BIGINT", "canal_nombre": "VARCHAR", "descripcion": "TEXT"},
+                  "trimestre": "INT", "nombre_mes": "TEXT", "anio_mes": "TEXT", "dia_semana": "INT",
+                  "nombre_dia": "TEXT", "es_fin_de_semana": "BOOLEAN"},
+    "dim_hora": {"hora_sk": "INT", "hora": "TEXT", "franja": "TEXT"},
+    "dim_producto": {"producto_sk": "BIGINT", "producto_id": "VARCHAR", "nombre": "TEXT", "marca": "TEXT",
+                     "categoria": "TEXT", "proveedor_sk": "BIGINT", "precio_lista": "NUMERIC",
+                     "version": "INT", "fecha_inicio": "TIMESTAMPTZ", "fecha_fin": "TIMESTAMPTZ",
+                     "es_vigente": "BOOLEAN", "vigencia_desde": "TIMESTAMPTZ", "vigencia_hasta": "TIMESTAMPTZ",
+                     "es_actual": "BOOLEAN"},
+    "dim_proveedor": {"proveedor_sk": "BIGINT", "proveedor_id": "VARCHAR", "nombre": "TEXT", "pais": "TEXT"},
+    "dim_canal": {"canal_sk": "BIGINT", "canal_id": "VARCHAR", "canal_nombre": "VARCHAR"},
     "dim_sucursal": {"sucursal_sk": "BIGINT", "sucursal_id": "VARCHAR", "nombre": "TEXT",
                      "ciudad": "TEXT", "region": "TEXT"},
-    "dim_bodega": {"bodega_sk": "BIGINT", "bodega_id": "VARCHAR", "nombre": "TEXT", "ciudad": "TEXT"},
-    "dim_proveedor": {"proveedor_sk": "BIGINT", "proveedor_id": "VARCHAR", "nombre": "TEXT", "pais": "TEXT"},
-    "dim_cliente": {"cliente_sk": "BIGINT", "ciudad_actual": "TEXT"},
+    "dim_bodega": {"bodega_sk": "BIGINT", "bodega_id": "VARCHAR", "nombre": "TEXT", "ciudad": "TEXT",
+                   "region": "TEXT"},
+    "dim_cliente": {"cliente_sk": "BIGINT", "cliente_id": "VARCHAR", "segmento": "TEXT", "region": "TEXT",
+                    "ciudad_actual": "TEXT", "ciudad_anterior": "TEXT", "fecha_cambio_ciudad": "TIMESTAMPTZ"},
+    "dim_campana": {"campana_sk": "BIGINT", "campana_id": "VARCHAR", "nombre": "TEXT", "tipo": "TEXT",
+                    "fecha_inicio": "DATE", "fecha_fin": "DATE", "descuento_pct": "NUMERIC"},
 }
 ESQUEMA_SQLGLOT = {"dw": ESQUEMA_PERMITIDO}
 
@@ -80,73 +94,64 @@ NODOS_PROHIBIDOS = tuple(getattr(exp, n) for n in (
 # ---------------------------------------------------------------------------
 DICCIONARIO = {
     "contexto": ("DataRetail 360 es un caso académico de retail con datos SIMULADOS. Esquema PostgreSQL "
-                 "'dw' en Neon, modelo Kimball con tres Data Marts: Ventas, Inventario y Devoluciones. "
-                 "Corte vigente: ventas del 2025-12-01 al 2026-11-26."),
+                 "'dw' en Neon, modelo Kimball con cuatro Data Marts: Ventas, Inventario, Devoluciones y Campañas. "
+                 "Grano de ventas: una fila por línea de boleta. Montos en pesos chilenos (CLP)."),
     "relaciones": [
         "fact_ventas.fecha_sk = dim_fecha.fecha_sk (fecha de VENTA)",
-        "fact_ventas.producto_sk = dim_producto.producto_sk",
+        "fact_ventas.hora_sk = dim_hora.hora_sk",
+        "fact_ventas.producto_sk = dim_producto.producto_sk (versión SCD2 vigente al momento de la venta)",
         "fact_ventas.canal_sk = dim_canal.canal_sk",
-        "fact_ventas.sucursal_sk = dim_sucursal.sucursal_sk (punto de venta)",
+        "fact_ventas.sucursal_sk = dim_sucursal.sucursal_sk (NULL en ventas WEB)",
         "fact_ventas.cliente_sk = dim_cliente.cliente_sk",
-        "fact_inventario.producto_sk = dim_producto.producto_sk",
-        "fact_inventario.bodega_sk = dim_bodega.bodega_sk (almacén, NO es sucursal)",
-        "fact_inventario.fecha_sk = dim_fecha.fecha_sk (fecha del snapshot)",
-        "fact_devoluciones.venta_sk = fact_ventas.venta_sk (la devolución hereda canal, sucursal y producto de la venta)",
-        "fact_devoluciones.fecha_sk = dim_fecha.fecha_sk (fecha de DEVOLUCIÓN, distinta de la fecha de venta)",
+        "fact_ventas.campana_sk = dim_campana.campana_sk (campana_id = 'SIN_CAMPANA' si no hubo campaña)",
+        "fact_devoluciones.venta_linea_sk = fact_ventas.venta_linea_sk (línea de boleta devuelta)",
+        "fact_devoluciones.fecha_sk = dim_fecha.fecha_sk (fecha de DEVOLUCIÓN); también trae producto_sk, canal_sk, sucursal_sk y cliente_sk",
+        "fact_inventario.producto_sk = dim_producto.producto_sk; fact_inventario.bodega_sk = dim_bodega.bodega_sk",
+        "fact_inventario.fecha_sk = dim_fecha.fecha_sk (fecha del snapshot diario)",
+        "fact_campanas: cobertura campaña × producto × canal × día; une con dim_campana, dim_producto, dim_canal y dim_fecha",
+        "dim_producto.proveedor_sk = dim_proveedor.proveedor_sk",
     ],
     "definiciones": {
-        "Ventas registradas (CLP)": "SUM(fact_ventas.total). Monto bruto registrado; no descuenta devoluciones. No llamarlo venta neta.",
-        "Transacciones": "COUNT(DISTINCT fact_ventas.venta_id).",
+        "Venta bruta registrada (CLP)": "SUM(fact_ventas.monto_venta) (cantidad × precio − descuento por línea).",
+        "Monto devuelto (CLP)": "SUM(fact_devoluciones.monto).",
+        "Venta neta (CLP)": ("SUM(fact_ventas.monto_venta) − SUM(fact_devoluciones.monto). Agregar cada hecho por separado "
+                             "(dos subconsultas o CTE) y luego restar; nunca hacer JOIN fila a fila que duplique montos. "
+                             "Por período: ventas por su fecha_sk y devoluciones por su propia fecha_sk."),
+        "Boletas (transacciones)": "COUNT(DISTINCT fact_ventas.boleta_id).",
+        "Ticket promedio": "Venta neta / boletas.",
         "Unidades vendidas": "SUM(fact_ventas.cantidad).",
-        "Ticket promedio": "Ventas registradas / Transacciones.",
-        "Unidades devueltas": "SUM(fact_devoluciones.cantidad). Para atribuir a canal, sucursal, producto o fecha de venta, unir con fact_ventas por venta_sk.",
-        "Tasa de devolución por unidades": ("Unidades devueltas de las ventas del grupo / unidades vendidas del grupo. "
-            "Agregar primero fact_devoluciones por venta_sk (SUM(cantidad)) y luego LEFT JOIN a fact_ventas, "
-            "para no duplicar unidades vendidas. Cohorte por fecha de venta."),
-        "Importe estimado asociado a devoluciones": ("SUM(d.cantidad * v.total / NULLIF(v.cantidad, 0)) uniendo "
-            "fact_devoluciones d con fact_ventas v por venta_sk. Es una ESTIMACIÓN, no un reembolso contable."),
-        "Último snapshot de inventario": ("Para cada posición (dim_producto.producto_id, fact_inventario.bodega_sk) "
-            "tomar solo la fila con mayor fecha_sk y, si empata, mayor inventario_sk "
-            "(p. ej. SELECT DISTINCT ON (p.producto_id, i.bodega_sk) ... ORDER BY p.producto_id, i.bodega_sk, "
-            "i.fecha_sk DESC, i.inventario_sk DESC). NUNCA sumar todos los snapshots históricos para obtener stock actual."),
-        "Stock disponible actual": "Suma de cantidad_disponible solo sobre el último snapshot de cada posición.",
-        "Posición bajo punto de reorden": ("En el último snapshot, cantidad_disponible <= punto_reorden, "
-            "con ambos valores no nulos (la igualdad cuenta)."),
-        "Posición sin stock": "En el último snapshot, cantidad_disponible <= 0.",
-        "Tasa de devolución por producto u otro grupo": ("unidades devueltas del grupo / unidades vendidas del grupo "
-            "(unidades, no filas ni transacciones). Mostrar SIEMPRE junto a la tasa sus componentes: unidades_vendidas "
-            "(denominador), unidades_devueltas (numerador) e importe estimado asociado. Un grupo con ventas y sin "
-            "devoluciones tiene tasa 0 (usar COALESCE(devueltas, 0)); un grupo sin unidades vendidas tiene tasa NO "
-            "CALCULABLE (NULL) y debe excluirse del ranking con unidades_vendidas > 0."),
-        "Grano de producto": ("dim_producto.producto_id es el SKU (921 SKU; 895 con ventas). dim_producto.nombre NO es "
-            "único: 278 nombres para 921 SKU (hasta 8 SKU por nombre). Agrupar por producto_id y mostrar nombre; si se "
-            "agrupa por nombre comercial, declararlo en 'supuestos' porque suma varios SKU."),
+        "Unidades por boleta": "SUM(fact_ventas.cantidad) / COUNT(DISTINCT fact_ventas.boleta_id).",
+        "Tasa de devolución": "SUM(fact_devoluciones.cantidad) / SUM(fact_ventas.cantidad), agregando cada hecho por separado.",
+        "Último snapshot de inventario": ("Filas de fact_inventario con fecha_sk = (SELECT MAX(fecha_sk) FROM dw.fact_inventario). "
+                                          "NUNCA sumar snapshots históricos para obtener stock actual."),
+        "Stock disponible actual": "SUM(stock_disponible) sobre el último snapshot.",
+        "Posiciones bajo punto de reorden": "En el último snapshot, COUNT(*) con bajo_reorden = TRUE.",
+        "Posiciones sin stock": "En el último snapshot, COUNT(*) con sin_stock = TRUE.",
+        "Venta con campaña": "Líneas de fact_ventas cuya campaña (dim_campana.campana_id) es distinta de 'SIN_CAMPANA'.",
+        "Franja horaria": "dim_hora.franja (Madrugada, Mañana, Tarde, Noche).",
+        "Precio vigente de un producto": "dim_producto con es_vigente = TRUE (SCD2: version, fecha_inicio, fecha_fin).",
     },
     "reglas_de_negocio": [
-        "dim_sucursal y dim_bodega tienen varias claves técnicas por nombre (una por lote): agrupar por nombre o ciudad, nunca por sucursal_sk o bodega_sk.",
-        "Sucursales: 'Sucursal Santiago', 'Sucursal Valparaíso', 'Sucursal Concepción'. Bodegas: 'Bodega Santiago', 'Bodega Valparaíso', 'Bodega Concepción'.",
-        "Canales (dim_canal.canal_nombre): 'WEB' y 'TIENDA'.",
-        "Motivos válidos de devolución: FALLA_REPORTADA, DANO_TRANSPORTE, ERROR_PEDIDO, ARREPENTIMIENTO, INCOMPATIBILIDAD. NULL y 'Devolución simulada' = sin motivo válido.",
-        "fecha_sk es un entero AAAAMMDD; para filtrar por período unir con dim_fecha o comparar enteros.",
-        "Datos simulados: canal, sucursal y motivo se asignaron aleatoriamente; no inferir causalidad.",
-        ("Rankings por tasa: filtrar unidades_vendidas > 0, ordenar con ORDER BY tasa DESC NULLS LAST (en PostgreSQL "
-         "DESC pone los NULL primero) y desempatar por unidades_devueltas DESC e importe estimado DESC; limitar a 20 filas."),
-        ("No aplicar umbrales mínimos de ventas salvo que la pregunta lo pida; si se aplica uno, declararlo en 'supuestos'. "
-         "Distribución del corte 28-11-2026: por SKU el máximo es 17 unidades vendidas (promedio 4,8) y ninguno llega a 20, "
-         "por lo que un umbral de 20 por SKU devuelve vacío. Por nombre comercial el máximo es 56 y 95 nombres tienen 20 o más."),
-        ("Con muestras tan pequeñas, una o dos devoluciones generan tasas de 50-100 %: para priorizar productos considerar "
-         "a la vez la tasa, las unidades devueltas y el importe estimado asociado."),
+        "Canales (dim_canal.canal_nombre): 'WEB' y 'TIENDA FISICA'.",
+        "fecha_sk es un entero AAAAMMDD; para filtrar por período unir con dim_fecha.",
+        "Para 'últimos N días' usar como corte MAX(dim_fecha.fecha) entre las fechas con ventas, no la fecha de hoy.",
+        "Agrupar productos por producto_id y mostrar nombre: dim_producto.nombre NO es único y un mismo producto_id puede tener varias versiones SCD2.",
+        "dim_cliente aplica SCD3: ciudad_actual y ciudad_anterior. Segmento: Nuevo, Recurrente, Frecuente.",
+        "Datos simulados: no inferir causalidad.",
+        ("Rankings por tasa de devolución: filtrar unidades_vendidas > 0, ordenar con ORDER BY tasa DESC NULLS LAST "
+         "(en PostgreSQL DESC pone los NULL primero), desempatar por unidades devueltas y limitar a 20 filas. "
+         "Un grupo sin unidades vendidas tiene tasa NO CALCULABLE (NULL); con ventas y sin devoluciones, tasa 0."),
     ],
     "datos_disponibles": [
-        "Motivo de cada devolución (fact_devoluciones.motivo) y fecha de devolución.",
-        "Canal, sucursal, fecha de venta, producto (SKU, nombre, marca) y cliente (solo ciudad) de cada venta.",
-        "Snapshots de inventario por SKU y bodega con stock disponible, reservado y punto de reorden.",
+        "Ventas por boleta, línea, producto, canal, sucursal, cliente (segmento y ciudad), fecha, hora y campaña.",
+        "Devoluciones con motivo, fecha, unidades y monto.",
+        "Snapshots diarios de inventario por producto y bodega, con punto de reorden.",
+        "Campañas con tipo, fechas, descuento y cobertura por producto y canal.",
     ],
     "limitaciones": [
-        "No hay costos, márgenes, campañas, promociones, órdenes de compra ni lead time.",
-        "dim_producto.categoria_id es un código sin nombre comercial; no existe dim_categoria.",
-        "punto_reorden vale 10 en todas las filas simuladas.",
-        "No hay datos personales disponibles para el asistente (nombre y email de clientes excluidos).",
+        "No hay costos ni márgenes.",
+        "No hay datos personales disponibles para el asistente (nombre, email y RUT de clientes no existen en el DW).",
+        "Las tablas de control del pipeline (etl_control) no están disponibles para el asistente.",
     ],
 }
 
